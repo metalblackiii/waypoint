@@ -22,6 +22,8 @@ pub enum AppError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Time(#[from] jiff::Error),
     #[error("ledger: {0}")]
     Ledger(String),
 }

@@ -1,8 +1,8 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use chrono::Utc;
 use colored::{Color, Colorize};
+use jiff::{SignedDuration, Timestamp, tz::Offset};
 use rusqlite::{Connection, params};
 
 use crate::AppError;
@@ -402,12 +402,21 @@ pub fn record_event(
 /// Purge events older than the retention window. Called once per session, not per event.
 pub fn purge_old_events() -> Result<(), AppError> {
     let conn = open_db()?;
-    let cutoff = Utc::now() - chrono::TimeDelta::days(RETENTION_DAYS);
+    let cutoff = Timestamp::now() - SignedDuration::from_hours(RETENTION_DAYS * 24);
     conn.execute(
         "DELETE FROM events WHERE timestamp < ?1",
-        params![cutoff.to_rfc3339()],
+        params![ledger_timestamp(cutoff)],
     )?;
     Ok(())
+}
+
+/// WARNING: queries compare `events.timestamp` as text, so this format must
+/// sort in time order against rows written by earlier versions (chrono's
+/// `to_rfc3339()`, which pads fractions to 3/6/9 digits). Keep the `+00:00`
+/// suffix: `+` sorts below `.` and every digit, which keeps trimmed and
+/// padded fractions ordered.
+fn ledger_timestamp(at: Timestamp) -> String {
+    at.display_with_offset(Offset::UTC).to_string()
 }
 
 fn record_event_with(
@@ -418,7 +427,12 @@ fn record_event_with(
 ) -> Result<(), AppError> {
     conn.execute(
         "INSERT INTO events (timestamp, event_kind, project_path, token_impact) VALUES (?1, ?2, ?3, ?4)",
-        params![Utc::now().to_rfc3339(), kind.as_str(), project_path, token_impact],
+        params![
+            ledger_timestamp(Timestamp::now()),
+            kind.as_str(),
+            project_path,
+            token_impact
+        ],
     )?;
     Ok(())
 }
@@ -448,9 +462,9 @@ fn record_first_edit_if_needed_with(conn: &Connection, project_path: &str) -> Re
     }
 
     let elapsed_secs = match session_start {
-        Some(ref ts) => chrono::DateTime::parse_from_rfc3339(ts).map_or(0, |start| {
-            (Utc::now() - start.with_timezone(&Utc)).num_seconds()
-        }),
+        Some(ref ts) => ts
+            .parse::<Timestamp>()
+            .map_or(0, |start| Timestamp::now().duration_since(start).as_secs()),
         None => 0,
     };
 
@@ -695,6 +709,49 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         init_schema(&conn).unwrap();
         conn
+    }
+
+    #[test]
+    fn ledger_timestamps_sort_in_time_order_against_chrono_rows() {
+        let base = 1_767_323_045;
+        // Byte-exact chrono 0.4.44 `to_rfc3339()` output, as stored by earlier versions.
+        let chrono_rows = [
+            ("2026-01-02T03:04:05+00:00", 0),
+            ("2026-01-02T03:04:05.500+00:00", 500_000_000),
+            ("2026-01-02T03:04:05.123400+00:00", 123_400_000),
+            ("2026-01-02T03:04:05.123456789+00:00", 123_456_789),
+        ];
+        let probe_nanos = [
+            0,
+            1,
+            123_399_999,
+            123_400_001,
+            123_456_790,
+            499_999_999,
+            500_000_001,
+        ];
+
+        for (stored, stored_nanos) in chrono_rows {
+            for nanos in probe_nanos {
+                let written = ledger_timestamp(Timestamp::new(base, nanos).unwrap());
+                if nanos > stored_nanos {
+                    assert!(
+                        written.as_str() > stored,
+                        "{written} should sort after {stored}"
+                    );
+                }
+                if nanos < stored_nanos {
+                    assert!(
+                        written.as_str() < stored,
+                        "{written} should sort before {stored}"
+                    );
+                }
+            }
+        }
+        assert_eq!(
+            ledger_timestamp(Timestamp::new(base, 123_456_789).unwrap()),
+            "2026-01-02T03:04:05.123456789+00:00"
+        );
     }
 
     #[test]

@@ -23,11 +23,11 @@ pub fn run(project_root: &Path) -> Result<(), AppError> {
     if map_path.exists() {
         let entries = map::read_map(&wp_dir)?;
         let metadata = std::fs::metadata(&map_path)?;
-        let modified: chrono::DateTime<chrono::Utc> = metadata.modified()?.into();
+        let modified = jiff::Timestamp::try_from(metadata.modified()?)?;
         println!(
             "Map:     {} files (last scan: {})",
             entries.len(),
-            modified.format("%Y-%m-%d %H:%M")
+            modified.strftime("%Y-%m-%d %H:%M")
         );
     } else {
         println!("Map:     not generated (run: waypoint scan)");
@@ -63,7 +63,7 @@ pub fn run_all(base: &Path) -> Result<(), AppError> {
         .unwrap_or(10)
         .max(10);
 
-    let now = chrono::Utc::now();
+    let now = jiff::Timestamp::now();
 
     for root in &projects {
         let name = root.file_name().map_or_else(
@@ -82,7 +82,7 @@ pub fn run_all(base: &Path) -> Result<(), AppError> {
                 println!("  {} {name:<name_width$}  map: not generated", "?".yellow());
             }
             Some(header) => {
-                let age_days = (now - header.generated_at).num_days();
+                let age_days = header.age_days(now);
                 let stale = age_days >= map::MAP_STALE_DAYS;
                 let age_str = if age_days == 0 {
                     "today".to_string()

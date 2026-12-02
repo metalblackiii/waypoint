@@ -121,8 +121,7 @@ fn should_rescan(wp_dir: &std::path::Path, project_root: &std::path::Path) -> bo
     }
 
     // Legacy fallback: age + file-count drift (for maps without mtime data)
-    let age = chrono::Utc::now() - header.generated_at;
-    if age.num_days() >= MAP_STALE_DAYS {
+    if header.age_days(jiff::Timestamp::now()) >= MAP_STALE_DAYS {
         return true;
     }
 

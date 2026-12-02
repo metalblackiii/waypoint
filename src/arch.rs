@@ -36,8 +36,7 @@ pub fn summary_is_stale(waypoint_dir: &Path, project_root: &Path) -> bool {
     }
 
     // Legacy fallback: age + file-count drift (for maps without mtime data)
-    let age = chrono::Utc::now() - header.generated_at;
-    if age.num_days() >= map::MAP_STALE_DAYS {
+    if header.age_days(jiff::Timestamp::now()) >= map::MAP_STALE_DAYS {
         return true;
     }
     let actual_count = map::scan::count_scannable_files(project_root);

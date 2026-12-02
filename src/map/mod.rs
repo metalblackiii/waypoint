@@ -178,7 +178,7 @@ pub fn write_map(waypoint_dir: &Path, entries: &[MapEntry]) -> Result<(), AppErr
         writeln!(
             file,
             "<!-- Generated: {} | Files: {} -->",
-            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            jiff::Timestamp::now().strftime("%Y-%m-%dT%H:%M:%SZ"),
             entries.len()
         )?;
 
@@ -241,8 +241,16 @@ pub fn remove_entry(waypoint_dir: &Path, relative_path: &str) -> Result<(), AppE
 /// Both fields are required — `parse_map_header` returns `None` if either fails to parse.
 #[derive(Debug)]
 pub struct MapHeader {
-    pub generated_at: chrono::DateTime<chrono::Utc>,
+    pub generated_at: jiff::Timestamp,
     pub file_count: usize,
+}
+
+impl MapHeader {
+    /// Whole days between generation and `now`, truncated toward zero.
+    #[must_use]
+    pub fn age_days(&self, now: jiff::Timestamp) -> i64 {
+        now.duration_since(self.generated_at).as_hours() / 24
+    }
 }
 
 /// Parse the `<!-- Generated: ... | Files: N -->` header from map.md.
@@ -262,9 +270,7 @@ pub fn parse_map_header(waypoint_dir: &Path) -> Option<MapHeader> {
             let rest = rest.strip_suffix(" -->")?;
             let (ts_str, count_str) = rest.split_once(" | Files: ")?;
 
-            let generated_at = chrono::DateTime::parse_from_rfc3339(ts_str)
-                .ok()
-                .map(|dt| dt.with_timezone(&chrono::Utc))?;
+            let generated_at: jiff::Timestamp = ts_str.parse().ok()?;
             let file_count: usize = count_str.parse().ok()?;
 
             return Some(MapHeader {
@@ -386,6 +392,46 @@ pub fn estimate_tokens(content: &str, path: &Path) -> usize {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn header_written_by_write_map_parses_back() {
+        let tmp = TempDir::new().unwrap();
+        let before = jiff::Timestamp::now();
+        write_map(tmp.path(), &[MapEntry::default(), MapEntry::default()]).unwrap();
+
+        let header = parse_map_header(tmp.path()).unwrap();
+        assert_eq!(header.file_count, 2);
+        assert!(before.duration_since(header.generated_at).as_secs() < 2);
+        assert_eq!(header.age_days(jiff::Timestamp::now()), 0);
+    }
+
+    #[test]
+    fn parses_header_from_chrono_era_map() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("map.md"),
+            "# Waypoint Map\n\n<!-- Generated: 2026-01-02T03:04:05Z | Files: 7 -->\n",
+        )
+        .unwrap();
+
+        let header = parse_map_header(tmp.path()).unwrap();
+        assert_eq!(
+            header.generated_at,
+            jiff::Timestamp::new(1_767_323_045, 0).unwrap()
+        );
+        assert_eq!(header.file_count, 7);
+    }
+
+    #[test]
+    fn age_days_truncates_partial_days() {
+        let header = MapHeader {
+            generated_at: jiff::Timestamp::new(1_767_323_045, 0).unwrap(),
+            file_count: 1,
+        };
+        let just_short_of_two_days =
+            header.generated_at + jiff::SignedDuration::from_secs(2 * 86_400 - 1);
+        assert_eq!(header.age_days(just_short_of_two_days), 1);
+    }
 
     #[test]
     fn roundtrip_map() {

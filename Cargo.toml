@@ -1,6 +1,6 @@
 [package]
 name = "waypoint"
-version = "0.32.2"
+version = "0.32.3"
 edition = "2024"
 # The newest std API the code uses (Option::map_or_default). Clippy's
 # incompatible_msrv fails on anything newer; raise this and SETUP.md together.
@@ -16,13 +16,13 @@ name = "waypoint"
 path = "src/main.rs"
 
 [dependencies]
-chrono = { version = "0.4.44", features = ["serde"] }
 clap = { version = "4.6.0", features = ["derive"] }
 colored = "3.1.1"
 dirs = "6"
 encoding_rs = "0.8.44"
 flate2 = "1"
 ignore = "0.4.25"
+jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 regex = "1.12.3"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0.228", features = ["derive"] }
