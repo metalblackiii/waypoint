@@ -402,7 +402,11 @@ pub fn record_event(
 /// Purge events older than the retention window. Called once per session, not per event.
 pub fn purge_old_events() -> Result<(), AppError> {
     let conn = open_db()?;
-    let cutoff = Timestamp::now() - SignedDuration::from_hours(RETENTION_DAYS * 24);
+    purge_old_events_with(&conn, Timestamp::now())
+}
+
+fn purge_old_events_with(conn: &Connection, now: Timestamp) -> Result<(), AppError> {
+    let cutoff = now - SignedDuration::from_hours(RETENTION_DAYS * 24);
     conn.execute(
         "DELETE FROM events WHERE timestamp < ?1",
         params![ledger_timestamp(cutoff)],
@@ -752,6 +756,42 @@ mod tests {
             ledger_timestamp(Timestamp::new(base, 123_456_789).unwrap()),
             "2026-01-02T03:04:05.123456789+00:00"
         );
+    }
+
+    #[test]
+    fn purge_deletes_only_rows_older_than_retention_across_timestamp_formats() {
+        let conn = test_db();
+        let now = Timestamp::new(1_767_323_045, 123_456_789).unwrap();
+        let cutoff = now - SignedDuration::from_hours(RETENTION_DAYS * 24);
+        let cutoff_text = ledger_timestamp(cutoff);
+        let before_cutoff = ledger_timestamp(cutoff - SignedDuration::from_secs(1));
+        let after_cutoff = ledger_timestamp(cutoff + SignedDuration::from_secs(1));
+        // chrono-era row, 3-digit padded fraction, just before the cutoff second
+        let chrono_old = "2025-10-04T03:04:04.999+00:00";
+        for (timestamp, label) in [
+            (before_cutoff.as_str(), "jiff-old"),
+            (chrono_old, "chrono-old"),
+            (cutoff_text.as_str(), "at-cutoff"),
+            (after_cutoff.as_str(), "jiff-new"),
+        ] {
+            conn.execute(
+                "INSERT INTO events (timestamp, event_kind, project_path) VALUES (?1, ?2, '')",
+                params![timestamp, label],
+            )
+            .unwrap();
+        }
+
+        purge_old_events_with(&conn, now).unwrap();
+
+        let mut stmt = conn
+            .prepare("SELECT event_kind FROM events ORDER BY id")
+            .unwrap();
+        let kept: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kept, ["at-cutoff", "jiff-new"]);
     }
 
     #[test]
